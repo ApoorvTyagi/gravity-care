@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: gravity-care-gap-mvp
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24.24.0"
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: API_TOKEN
+        generateValue: true
+      - key: MYSQL_URL
+        sync: false
+      - key: MYSQL_TLS
+        value: "1"
