@@ -1,19 +1,22 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 import os
 import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from gravity.contracts import Page, ReplayRequest
+from gravity.demo import run_demo
 from gravity.service import Gravity
 from gravity.storage import Database
 
 
+WEB = Path(__file__).with_name("web")
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -121,6 +124,14 @@ def create_app(
         with service.database.transaction() as database:
             database.execute("SELECT 1").fetchone()
         return {"status": "ok"}
+
+    @app.get("/demo/scenario", include_in_schema=False)
+    def scenario() -> dict:
+        return run_demo()
+
+    @app.get("/", include_in_schema=False)
+    def home() -> FileResponse:
+        return FileResponse(WEB / "index.html", media_type="text/html")
 
     return app
 
