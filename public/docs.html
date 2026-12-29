@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gravity API</title>
+  <style>
+    body { margin: 36px auto; padding: 0 20px; max-width: 850px; color: #142a2d; font: 16px/1.55 system-ui, sans-serif; }
+    a { color: #126651; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 8px; border-bottom: 1px solid #dbe4e1; overflow-wrap: anywhere; }
+    code { color: #084c3a; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><a href="/">Back to the outreach demo</a></p>
+    <h1>Gravity API</h1>
+    <p>The hosted <code>/v1</code> API expects <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+    <table>
+      <thead><tr><th scope="col">Method and path</th><th scope="col">Response</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /health</code></td><td>Database readiness</td></tr>
+        <tr><td><code>POST /v1/ingest</code></td><td>Import receipt for a JSON page with <code>source</code>, <code>feed</code>, and 1–100 <code>rows</code></td></tr>
+        <tr><td><code>GET /v1/ingest/{batchId}</code></td><td>Import counts and row-level quarantine reasons</td></tr>
+        <tr><td><code>POST /v1/quarantine/{id}/replay</code></td><td>Retry outcome, using an optional corrected <code>row</code></td></tr>
+        <tr><td><code>GET /v1/members/{memberId}</code></td><td>Golden member and current care gaps</td></tr>
+        <tr><td><code>GET /v1/members/by-source/{source}/{sourceMemberId}</code></td><td>Golden member resolved from a source alias</td></tr>
+        <tr><td><code>GET /v1/queue?year=2026&amp;limit=20&amp;offset=0</code></td><td>Ranked call worklist for the measure year</td></tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

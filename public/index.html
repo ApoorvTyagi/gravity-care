@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Care-gap outreach · Gravity</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #142a2d;
+      --muted: #57696d;
+      --green: #126651;
+      --line: #dbe4e1;
+      --paper: #ffffff;
+      --page: #f1f5f2;
+      --hero: #123934;
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--page); }
+    main, .bar { width: min(1080px, calc(100% - 48px)); margin-inline: auto; }
+    header { border-bottom: 1px solid var(--line); background: var(--paper); }
+    .bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      min-height: 66px;
+    }
+    .brand { display: flex; gap: 10px; align-items: center; font-weight: 750; }
+    .mark {
+      width: 27px; height: 27px; display: grid; place-items: center;
+      border-radius: 8px; background: var(--hero); color: #d4f5dd; font-size: 19px;
+    }
+    .bar nav { display: flex; align-items: center; gap: 20px; font-size: .85rem; }
+    a { color: var(--green); text-underline-offset: 3px; }
+    .muted { color: var(--muted); }
+    main { padding-block: 30px 42px; }
+    .hero { background: var(--hero); color: #fff; border-radius: 17px; padding: 29px 32px; }
+    .hero h1 { margin: 0 0 8px; font-size: clamp(1.8rem, 4vw, 2.7rem); letter-spacing: -.045em; }
+    .hero p { max-width: 56ch; color: #d3e5df; margin: 0; line-height: 1.5; }
+    .stage-controls { display: flex; gap: 9px; flex-wrap: wrap; margin-block: 23px 14px; }
+    button {
+      border: 1px solid var(--line); border-radius: 9px; background: var(--paper);
+      color: var(--ink); padding: 10px 13px; font: inherit; font-size: .87rem;
+      font-weight: 650; cursor: pointer;
+    }
+    button[aria-pressed="true"] { border-color: var(--green); background: #e1f0e7; color: #084c3a; }
+    button:disabled { cursor: wait; opacity: .55; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #247874; outline-offset: 3px; }
+    .announcement { min-height: 1.4em; margin: 0 0 15px; font-size: .91rem; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .card { border-radius: 14px; border: 1px solid var(--line); background: var(--paper); padding: 20px; }
+    .card h2, .queue h2 { margin: 0; font-size: 1.1rem; letter-spacing: -.015em; }
+    .card-top, .queue-top { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+    .small { font-size: .83rem; }
+    .card p { margin: 7px 0 0; line-height: 1.45; }
+    .pill {
+      padding: 5px 9px; border-radius: 20px; font-size: .77rem; font-weight: 700;
+      background: #e9eeeb; color: #3c5053; white-space: nowrap;
+    }
+    .pill.open { background: #fff1d2; color: #784919; }
+    .pill.closed { background: #e2f1e5; color: #1a5b45; }
+    dl { margin: 15px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    dt { font-size: .80rem; color: var(--muted); }
+    dd { margin: 4px 0 0; font-size: .92rem; font-weight: 650; }
+    .queue { border-radius: 14px; border: 1px solid var(--line); background: var(--paper); overflow: hidden; }
+    .queue-top { padding: 19px 20px 14px; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; min-width: 535px; font-size: .87rem; text-align: left; }
+    th, td { padding: 12px 17px; border-top: 1px solid var(--line); }
+    th {
+      font-size: .78rem; background: #f8faf9; font-weight: 650; color: var(--muted);
+      white-space: nowrap;
+    }
+    td:nth-child(2) { font-weight: 650; }
+    .highlight { background: #f2faf4; }
+    .footer-note { margin: 13px 2px 0; font-size: .82rem; }
+    @media (max-width: 640px) {
+      main, .bar { width: calc(100% - 28px); }
+      main { padding-top: 16px; }
+      .hero { padding: 22px; }
+      .cards { grid-template-columns: 1fr; }
+      .bar nav { gap: 10px; }
+      th, td { padding-inline: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand"><span class="mark" aria-hidden="true">G</span>Gravity</div>
+      <nav aria-label="Demo links">
+        <span class="muted">Synthetic data</span>
+        <a href="/docs">API docs</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <h1 id="title">Care-gap outreach</h1>
+      <p>Follow one delayed eye exam claim from import to the care manager’s call queue.</p>
+    </section>
+    <div class="stage-controls" aria-label="Demo steps">
+      <button type="button" data-step="before" aria-pressed="true" disabled>Open worklist</button>
+      <button type="button" data-step="after" aria-pressed="false" disabled>After claim import</button>
+      <button type="button" data-step="replay" aria-pressed="false" disabled>After replay</button>
+    </div>
+    <p class="announcement muted" id="result" role="status">Loading the synthetic scenario…</p>
+    <div class="cards">
+      <section class="card" aria-labelledby="member-name">
+        <div class="card-top">
+          <h2 id="member-name">Golden member</h2>
+          <span class="pill" id="gap-status">EED</span>
+        </div>
+        <p class="small muted" id="member-id">—</p>
+        <dl>
+          <div><dt>Linked source IDs</dt><dd id="source-count">—</dd></div>
+          <div><dt>Queue position</dt><dd id="position">—</dd></div>
+        </dl>
+      </section>
+      <section class="card" aria-labelledby="claim-title">
+        <div class="card-top">
+          <h2 id="claim-title">Eye exam claim</h2>
+          <span class="pill" id="claim-status">—</span>
+        </div>
+        <p class="small muted" id="claim-id">—</p>
+        <dl>
+          <div><dt>Service date</dt><dd id="service-date">—</dd></div>
+          <div><dt>Received</dt><dd id="received-date">—</dd></div>
+        </dl>
+      </section>
+    </div>
+    <section class="queue" aria-labelledby="queue-title">
+      <div class="queue-top">
+        <h2 id="queue-title">Ranked worklist</h2>
+        <span class="small muted" id="queue-size">—</span>
+      </div>
+      <div class="table-scroll" tabindex="0" aria-label="Ranked worklist table">
+        <table>
+          <thead><tr>
+            <th scope="col">Rank</th><th scope="col">Member</th><th scope="col">Risk</th>
+            <th scope="col">Open gaps</th><th scope="col">Last contact</th>
+          </tr></thead>
+          <tbody id="queue">
+            <tr><td colspan="5">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <p class="footer-note muted">Only members eligible for outreach with an open gap appear in this worklist.</p>
+  </main>
+  <script>
+    const steps = [...document.querySelectorAll("[data-step]")];
+    const byId = id => document.getElementById(id);
+    const write = (id, value) => { byId(id).textContent = value; };
+    const formatDate = new Intl.DateTimeFormat("en-US", {
+      month: "short", day: "numeric", year: "numeric", timeZone: "UTC"
+    });
+    let scenario;
+
+    function render(step) {
+      const state = scenario[step];
+      const gap = state.member.gaps.find(gap => gap.measure === "EED");
+      const rank = state.queue.findIndex(member => member.member_id === state.member.member_id) + 1;
+      const suffix = state.queue.length === 1 ? "member" : "members";
+      const results = {
+        before: "Robert is ranked for outreach while his eye exam gap is open.",
+        after: "The late claim closed Robert’s EED gap. He has no open gaps this year, so he left the queue.",
+        replay: "The import returned the existing receipt. The golden record and queue stayed the same."
+      };
+      write("result", results[step]);
+      write("member-name", state.member.display_name);
+      write("member-id", state.member.source_links.find(link => link.source === "enrollment").source_member_id);
+      write("source-count", state.member.source_links.length);
+      write("position", rank ? String(rank) : "Out of worklist");
+      write("gap-status", "EED " + gap.status);
+      byId("gap-status").className = "pill " + gap.status;
+      write("claim-status", step === "before" ? "Pending import" : state.receipt.page_replayed ? "Replay recognized" : "Imported");
+      write("claim-id", scenario.claim.claim_id + " · " + scenario.claim.delay_days + " days after service");
+      write("service-date", formatDate.format(new Date(scenario.claim.service_date)));
+      write("received-date", formatDate.format(new Date(scenario.claim.received_date)));
+      write("queue-size", String(state.queue.length) + " " + suffix);
+      const rows = state.queue.map((member, index) => {
+        const row = document.createElement("tr");
+        if (member.member_id === state.member.member_id) row.className = "highlight";
+        const contact = member.last_contact_at
+          ? formatDate.format(new Date(member.last_contact_at)) : "None recorded";
+        for (const value of [index + 1, member.display_name ?? "—", member.risk_score ?? "—",
+          member.open_gap_count, contact]) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.append(cell);
+        }
+        return row;
+      });
+      byId("queue").replaceChildren(...rows);
+      steps.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.step === step)));
+    }
+
+    steps.forEach(button => button.addEventListener("click", () => render(button.dataset.step)));
+    fetch("/demo/scenario").then(response => {
+      if (!response.ok) throw new Error("The demo service returned an error");
+      return response.json();
+    }).then(data => {
+      scenario = data;
+      render("before");
+      steps.forEach(button => { button.disabled = false; });
+    }).catch(() => {
+      write("result", "The demo could not load. Refresh the page to retry.");
+      byId("queue").replaceChildren();
+    });
+  </script>
+</body>
+</html>
