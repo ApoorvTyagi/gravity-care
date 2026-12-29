@@ -1,0 +1,25 @@
+import {InputIssue, measureYear} from './contracts.js';
+
+export const OPEN_GAP = [
+  "g.reported_status = 'open' AND NOT EXISTS (",
+  '  SELECT 1 FROM claims AS c',
+  '  WHERE c.member_id = g.member_id AND c.measure = g.measure',
+  '    AND c.measure_year = g.measure_year AND c.qualifies = 1',
+  ')'
+].join('\n');
+
+export function callQueue(database, year, limit = 20, offset = 0) {
+  measureYear(year);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new InputIssue('invalid_value:limit');
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new InputIssue('invalid_value:offset');
+  // Eligibility here applies to the call worklist. Consumers receive only its display fields.
+  const sql = [
+    'SELECT m.member_id, m.display_name, m.risk_score, m.last_contact_at, COUNT(*) AS open_gap_count',
+    'FROM care_gaps AS g JOIN members AS m ON m.member_id = g.member_id',
+    'WHERE g.measure_year = ? AND m.call_opted_out = 0 AND ' + OPEN_GAP,
+    'GROUP BY m.member_id, m.display_name, m.risk_score, m.last_contact_at',
+    "ORDER BY COALESCE(m.risk_score, -1) DESC, open_gap_count DESC, COALESCE(m.last_contact_at, '') ASC, m.member_id",
+    'LIMIT ' + limit + ' OFFSET ' + offset
+  ].join('\n');
+  return database.transaction(db => db.all(sql, [year]));
+}
