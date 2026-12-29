@@ -4,7 +4,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import express from 'express';
 
 import {InputIssue, measureYear} from './contracts.js';
-import {memoryDatabase, mysqlDatabase} from './database.js';
+import {memoryDatabase, mysqlDatabase, postgresDatabase} from './database.js';
 import {runDemo} from './demo.js';
 import {Gravity, NotFound} from './service.js';
 
@@ -88,12 +88,20 @@ export function createApp(database, {apiToken, enrollmentSource} = {}) {
 
 async function start() {
   const demo = process.argv.includes('--demo');
-  const {MYSQL_URL: url, MYSQL_TLS: tls, MYSQL_CA_PEM: ca, API_TOKEN: apiToken, ENROLLMENT_SOURCE: enrollmentSource} = process.env;
-  if (demo && process.env.RENDER === 'true') throw new Error('Render must use the MySQL runtime');
-  if (!demo && (!url || !apiToken)) throw new Error('MYSQL_URL and API_TOKEN are required');
+  const {
+    DATABASE_URL: postgresUrl, MYSQL_URL: mysqlUrl, MYSQL_TLS: tls, MYSQL_CA_PEM: ca,
+    API_TOKEN: apiToken, ENROLLMENT_SOURCE: enrollmentSource
+  } = process.env;
+  if (demo && process.env.RENDER === 'true') throw new Error('Render must use a durable database');
+  if (!demo && ((!postgresUrl && !mysqlUrl) || !apiToken)) {
+    throw new Error('A database URL and API_TOKEN are required');
+  }
   const port = Number(process.env.PORT ?? 8000);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid HTTP port');
-  const database = demo ? await memoryDatabase() : await mysqlDatabase(url, {tls: tls !== '0', ca});
+  let database;
+  if (demo) database = await memoryDatabase();
+  else if (postgresUrl) database = await postgresDatabase(postgresUrl);
+  else database = await mysqlDatabase(mysqlUrl, {tls: tls !== '0', ca});
   try {
     const host = demo ? '127.0.0.1' : '0.0.0.0';
     const server = createApp(database, {apiToken, enrollmentSource}).listen(port, host);

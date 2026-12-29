@@ -123,6 +123,87 @@ export async function mysqlDatabase(url, {tls = true, ca} = {}) {
   };
 }
 
+async function postgresTransaction(pool, begin, work) {
+  const client = await pool.connect();
+  let releaseError;
+  try {
+    await client.query(begin);
+    const execute = async (statement, parameters = []) => {
+      let index = 0;
+      const sql = statement.replace(/\?/g, () => '$' + ++index);
+      const result = await client.query(sql, parameters);
+      return result.rows;
+    };
+    const result = await work(sqlApi(execute, execute));
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      releaseError = rollbackError;
+    }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
+}
+
+export async function postgresDatabase(url) {
+  const parsed = new URL(url);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || parsed.pathname.length < 2) {
+    throw new Error('DATABASE_URL must select a PostgreSQL database');
+  }
+
+  const {default: pg} = await import('pg');
+  const {INT8, DATE, JSON: JSON_TYPE} = pg.types.builtins;
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 5,
+    connectionTimeoutMillis: 10000,
+    types: {
+      getTypeParser(oid, format = 'text') {
+        if (format === 'text') {
+          if (oid === DATE || oid === JSON_TYPE) return value => value;
+          if (oid === INT8) {
+            return value => Number.isSafeInteger(Number(value)) ? Number(value) : value;
+          }
+        }
+        return pg.types.getTypeParser(oid, format);
+      }
+    }
+  });
+  pool.on('error', error => console.error('Gravity PostgreSQL connection error', error.code ?? error.name));
+
+  try {
+    await postgresTransaction(pool, 'BEGIN', async db => {
+      await db.run('SELECT pg_advisory_xact_lock(418754, 16740)');
+      for (const statement of schema) await db.run(statement);
+      await db.run('INSERT INTO ingest_writer (lock_id) VALUES (1) ON CONFLICT DO NOTHING');
+      for (const [table, name, columns] of indexes) {
+        await db.run('CREATE INDEX IF NOT EXISTS ' + name + ' ON ' + table + ' (' + columns + ')');
+      }
+    });
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+
+  return {
+    transaction(work, {write = false} = {}) {
+      // READ COMMITTED lets a waiting writer see receipts committed by the previous holder of the lock.
+      const begin = write ? 'BEGIN ISOLATION LEVEL READ COMMITTED' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
+      return postgresTransaction(pool, begin, async db => {
+        if (write && !await db.one('SELECT lock_id FROM ingest_writer WHERE lock_id = 1 FOR UPDATE')) {
+          throw new Error('The ingest write lock is missing');
+        }
+        return work(db);
+      });
+    },
+    close: () => pool.end()
+  };
+}
+
 // The public demo and local domain tests use an isolated, temporary database.
 // The shared SQL and transaction API exercise the same merge and lookup code.
 export async function memoryDatabase() {
