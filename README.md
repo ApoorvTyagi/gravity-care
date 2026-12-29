@@ -1,6 +1,6 @@
 # Gravity care-gap MVP
 
-Node.js 24 and Express service for merging synthetic member and claims feeds into golden member records and a care-gap outreach worklist. The hosted API uses MySQL 8. The public walkthrough runs its own in-memory fixture database and leaves API data isolated.
+Node.js 24 and Express service for merging synthetic member and claims feeds into golden member records and a care-gap outreach worklist. The Render deployment uses managed PostgreSQL. The public walkthrough runs its own in-memory fixture database and leaves API data isolated.
 
 ## Run and verify
 
@@ -11,13 +11,17 @@ Node.js 24 and Express service for merging synthetic member and claims feeds int
 
 Open [the local demo](http://127.0.0.1:8000/) and step through **Open worklist**, **After claim import**, and **After replay**. Two source IDs link to Robert. His qualifying EED claim arrives 21 days after service and closes his last open gap. He leaves the call worklist. Replay returns the existing import receipt and the same queue.
 
-For the durable service, provision an empty MySQL database and set MYSQL_URL and API_TOKEN. MySQL connections use TLS by default. Set MYSQL_CA_PEM if the provider supplies a private CA. An isolated local database may use MYSQL_TLS=0.
+For a durable local service, provision an empty PostgreSQL database and set DATABASE_URL and API_TOKEN.
 
-    export MYSQL_URL='mysql://USER:PASSWORD@HOST:3306/DATABASE'
+    export DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE'
     export API_TOKEN='replace-with-a-local-test-token'
     npm start
 
-Run the real MySQL integration check with a fresh, disposable database. Set MYSQL_TEST_TLS=0 for an isolated local server without TLS.
+Run the PostgreSQL integration check using a fresh, disposable database.
+
+    POSTGRES_TEST_URL='postgresql://USER:PASSWORD@HOST:5432/GRAVITY_TEST' npm run test:postgres
+
+For MySQL development, the service also accepts MYSQL_URL and API_TOKEN. MySQL connections use TLS by default. Set MYSQL_CA_PEM if the provider supplies a private CA. An isolated local database may use MYSQL_TLS=0. Set MYSQL_TEST_TLS=0 for a disposable integration database without TLS.
 
     MYSQL_TEST_URL='mysql://USER:PASSWORD@HOST:3306/GRAVITY_TEST' npm run test:mysql
 
@@ -48,15 +52,15 @@ Use a bearer token for the durable API. The supplied JSON fixtures demonstrate s
 
 - **Identity.** Enrollment IDs anchor golden members. Secondary IDs link through an established alias or a unique exact birth-date and normalized-phone match. Ambiguous and unmatched rows are quarantined with reason codes.
 - **Event time.** Profiles keep per-field versions in UTC, and last contact uses its own clock. Gap rows use the member, measure, and measure year. A claim’s service date determines the year, while its revision time orders corrections. A qualifying claim closes a reported-open gap even when the claim arrives late.
-- **Replay.** Page receipts and normalized row digests cover repeat delivery and reshaped exports. MySQL serializes writers through an InnoDB row lock. A page transaction commits receipts, accepted rows, and quarantine entries together. Savepoints isolate rejected rows. Indexed reads continue concurrently.
+- **Replay.** Page receipts and normalized row digests cover repeat delivery and reshaped exports. A database row lock serializes merge writers. A page transaction commits receipts, accepted rows, and quarantine entries together. Savepoints isolate rejected rows. Indexed reads continue concurrently.
 - **Call outreach.** The worklist requires explicit call eligibility and an open gap. Rank by risk, then open gap count, then oldest contact, with stable member IDs breaking ties. Call consent and the worklist query live separately from ingest. Future Lumenfield SMS export requirements can define their own channel eligibility and payload using the existing golden member and gap state.
 - **Scale.** Golden-record lookups target p95 under 200 ms at approximately 208,000 members. The fixture checks establish behavior. The full export adapter, sustained ingestion, and production-scale latency need their own measurements.
 
-## Render setup for deployment after review
+## Render setup
 
-The Blueprint configures a Node web service and prompts for MYSQL_URL. It accepts a managed MySQL instance reachable from Render or a MySQL private service with persistent storage. Use the database provider’s TLS settings and keep credentials in the Render environment.
+Deploy the Blueprint from master. It provisions a free Node web service and a free PostgreSQL database in the same region. Render supplies the internal DATABASE_URL and generates API_TOKEN. The database accepts connections on Render’s private network. Free PostgreSQL storage expires 30 days after creation.
 
-Deploy from the approved branch, verify the health endpoint, and run the before, after, and replay walkthrough at the hosted URL. Run an authenticated ingest and lookup to exercise the hosted MySQL connection.
+Verify the health endpoint and run the before, after, and replay walkthrough at the hosted URL. Run authenticated ingest and lookup to exercise the hosted PostgreSQL connection.
 
 - [Deploy an Express service on Render](https://render.com/docs/deploy-node-express-app)
-- [Run MySQL as a Render private service](https://render.com/docs/deploy-mysql)
+- [Configure Render Blueprints](https://render.com/docs/infrastructure-as-code)
