@@ -22,7 +22,10 @@ function sqlApi(all, run) {
 
 function mysqlApi(connection) {
   const execute = async (statement, parameters = []) => {
-    const [result] = await connection.execute(statement, parameters);
+    // MySQL transaction commands such as SAVEPOINT use the text protocol.
+    const [result] = parameters.length
+      ? await connection.execute(statement, parameters)
+      : await connection.query(statement);
     return result;
   };
   return sqlApi(execute, execute);
