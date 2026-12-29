@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS members (
     display_name VARCHAR(120),
     date_of_birth DATE,
     phone VARCHAR(10),
-    risk_score DOUBLE,
+    risk_score DOUBLE PRECISION,
     call_opted_out INTEGER CHECK (call_opted_out IN (0, 1)),
     last_contact_at VARCHAR(32),
     field_versions JSON NOT NULL
