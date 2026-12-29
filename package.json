@@ -1,0 +1,17 @@
+{
+  "name": "gravity-care-gap-mvp",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "scripts": {
+    "start": "node src/app.js",
+    "test": "node --test test/service.test.js",
+    "test:http": "node --test test/http.test.js",
+    "test:mysql": "node --test test/mysql.test.js"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "mysql2": "^3.15.3"
+  }
+}
