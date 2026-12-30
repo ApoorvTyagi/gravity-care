@@ -8,7 +8,10 @@ import {fixture} from '../src/demo.js';
 
 test('Express serves the demo and protects the persistent API contract', async t => {
   const database = await memoryDatabase();
-  const server = createApp(database, {apiToken: 'synthetic-test-token'}).listen(0, '127.0.0.1');
+  const server = createApp(database, {
+    apiToken: 'synthetic-test-token',
+    tenantTokens: {'second-tenant': 'second-tenant-test-token'}
+  }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -33,5 +36,12 @@ test('Express serves the demo and protects the persistent API contract', async t
   const member = await (await call('/v1/members/by-source/enrollment/SYN-M-000123')).json();
   assert.equal(member.gaps[0].status, 'closed');
   assert.ok(!Object.hasOwn(member, 'phone'));
+  const crossTenantRead = await fetch(url + '/v1/members/' + member.member_id, {
+    headers: {
+      Authorization: 'Bearer second-tenant-test-token',
+      'X-Tenant-Id': 'blue-mesa'
+    }
+  });
+  assert.equal(crossTenantRead.status, 404);
   assert.equal((await call('/v1/queue?limit=1.5')).status, 422);
 });
