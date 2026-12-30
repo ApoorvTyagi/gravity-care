@@ -1,66 +1,93 @@
-# Gravity care-gap MVP
+# Gravity Care
 
-Node.js 24 and Express service for merging synthetic member and claims feeds into golden member records and a care-gap outreach worklist. The Render deployment uses managed PostgreSQL. The public walkthrough runs its own in-memory fixture database and leaves API data isolated.
+Tenant-scoped Express and PostgreSQL backend for replay-safe Blue Mesa member and claim ingestion. It exposes golden records, care-manager search, and ranked call worklists.
 
 ## Run and verify
+
+Use Node.js 24. The local demo keeps data in memory. For durable operation, set `DATABASE_URL` to PostgreSQL and run `npm start`.
 
     npm install
     npm test
     npm run test:http
-    npm start -- --demo
+    API_TOKEN=local-review-token npm start -- --demo
 
-Open [the local demo](http://127.0.0.1:8000/) and step through **Open worklist**, **After claim import**, and **After replay**. Two source IDs link to Robert. His qualifying EED claim arrives 21 days after service and closes his last open gap. He leaves the call worklist. Replay returns the existing import receipt and the same queue.
+`API_TOKEN` authorizes the `blue-mesa` tenant. To configure additional tenants, set `TENANT_API_TOKENS` to a JSON object of tenant IDs and distinct private tokens. The request's bearer token selects the tenant. For a durable service, supply at least one token and keep its value in the deployment's environment settings.
 
-For a durable local service, provision an empty PostgreSQL database and set DATABASE_URL and API_TOKEN.
+Place the four assessment downloads in a private local directory. Use `metadata.json` for the export contract. To verify with those exact files, run:
 
-    export DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE'
-    export API_TOKEN='replace-with-a-local-test-token'
-    npm start
+    STAGE2_EXPORT_DIR=/path/to/exports npm test
 
-Run the PostgreSQL integration check using a fresh, disposable database.
+To import through the API, run this in another terminal. Both member pages establish the baseline. The claims page changes the worklist, and the second pass returns the existing receipts.
 
-    POSTGRES_TEST_URL='postgresql://USER:PASSWORD@HOST:5432/GRAVITY_TEST' npm run test:postgres
+    GRAVITY_URL=http://127.0.0.1:8000
+    API_TOKEN=local-review-token
+    EXPORT_DIR=/path/to/exports
 
-For MySQL development, the service also accepts MYSQL_URL and API_TOKEN. MySQL connections use TLS by default. Set MYSQL_CA_PEM if the provider supplies a private CA. An isolated local database may use MYSQL_TLS=0. Set MYSQL_TEST_TLS=0 for a disposable integration database without TLS.
+    ingest() {
+      curl -fsS -w '\n' "$GRAVITY_URL/v1/ingest" \
+        -H "Authorization: Bearer $API_TOKEN" \
+        -H 'Content-Type: application/json' --data-binary "@$EXPORT_DIR/$1"
+    }
 
-    MYSQL_TEST_URL='mysql://USER:PASSWORD@HOST:3306/GRAVITY_TEST' npm run test:mysql
+    ingest members_page_1.json
+    ingest members_page_2.json
+    ingest recent_claims.json
+    ingest members_page_1.json
+    ingest members_page_2.json
+    ingest recent_claims.json
 
-## API surface
+The exact-file test imported 115 members across six care managers and eight claims. Four open gaps closed, and the combined manager worklists changed from 96 to 95 entries. Replaying the files preserved all stored rows and counts.
 
-| Method and path | Purpose |
+## API
+
+The `/v1` routes require `Authorization: Bearer <API_TOKEN>`. Member identifiers and search criteria belong in JSON bodies. The status page requests a token and shows counts, timestamps, and rejection reasons.
+
+| Method and path | Request or result |
 | --- | --- |
-| GET / | Public walkthrough of the synthetic scenario |
-| GET /health | Database-backed readiness |
-| POST /v1/ingest | Import one page of up to 100 member or claim records |
-| GET /v1/ingest/{batch_id} | Read the receipt and quarantine reasons |
-| POST /v1/quarantine/{id}/replay | Replay one row, with an optional corrected row |
-| GET /v1/members/{id} | Read a golden member and current gaps |
-| GET /v1/members/by-source/{source}/{id} | Resolve a source alias and read the golden member |
-| GET /v1/queue?year=2026&limit=20&offset=0 | Read the ranked call worklist |
+| GET / | Minimal status view |
+| GET /healthz | Process liveness |
+| GET /readyz | Database readiness, with HTTP 503 if unavailable |
+| POST /v1/ingest | One supplied member or claim export, or a normalized page with `source`, `feed`, and up to 100 `rows` |
+| GET /v1/ingest/{batchId} | Tenant-scoped receipt and row-level rejection reasons |
+| POST /v1/quarantine/{quarantineId}/replay | Retry a rejected row, optionally with a corrected `row` |
+| POST /v1/members/lookup | Body `{"member_key":"<export key>"}`, `{"member_id":"<golden ID>"}`, or `{"source":"enrollment","source_member_id":"<source ID>"}` |
+| POST /v1/members/search | Body `{"care_manager":"<manager from the export>","limit":20,"offset":0}` |
+| POST /v1/queue | Body `{"care_manager":"<manager from the export>","year":2026,"limit":20,"offset":0}` with ranked eligible members |
+| GET /v1/status | This tenant's last import, totals, and unresolved row rejections |
 
-Use a bearer token for the durable API. The supplied JSON fixtures demonstrate supported field aliases and the page envelope. Map the Stage 2 export metadata onto this contract when the exports are available.
+## Docker and Render
 
-    curl -fsS http://127.0.0.1:8000/v1/ingest \
-      -H "Authorization: Bearer $API_TOKEN" \
-      -H 'Content-Type: application/json' \
-      --data-binary @fixtures/enrollment.json
+Export `DATABASE_URL` and `API_TOKEN` before starting the container. Use a PostgreSQL address reachable from the container.
 
-    curl -fsS 'http://127.0.0.1:8000/v1/queue?year=2026' \
-      -H "Authorization: Bearer $API_TOKEN"
+    docker build -t gravity-care .
+    docker run --rm -p 8000:8000 -e DATABASE_URL -e API_TOKEN gravity-care
 
-## Decisions
+The Render Blueprint starts Node and checks `/readyz`. PostgreSQL creates the `gravity_stage2` schema at startup. Re-import the supplied exports into that schema on the reviewed deployment. The previous demo data remains in its original schema. To run the PostgreSQL integration test, supply an empty disposable database via `POSTGRES_TEST_URL` and run `npm run test:postgres`.
 
-- **Identity.** Enrollment IDs anchor golden members. Secondary IDs link through an established alias or a unique exact birth-date and normalized-phone match. Ambiguous and unmatched rows are quarantined with reason codes.
-- **Event time.** Profiles keep per-field versions in UTC, and last contact uses its own clock. Gap rows use the member, measure, and measure year. A claim’s service date determines the year, while its revision time orders corrections. A qualifying claim closes a reported-open gap even when the claim arrives late.
-- **Replay.** Page receipts and normalized row digests cover repeat delivery and reshaped exports. A database row lock serializes merge writers. A page transaction commits receipts, accepted rows, and quarantine entries together. Savepoints isolate rejected rows. Indexed reads continue concurrently.
-- **Call outreach.** The worklist requires explicit call eligibility and an open gap. Rank by risk, then open gap count, then oldest contact, with stable member IDs breaking ties. Call consent and the worklist query live separately from ingest. Future Lumenfield SMS export requirements can define their own channel eligibility and payload using the existing golden member and gap state.
-- **Scale.** Golden-record lookups target p95 under 200 ms at approximately 208,000 members. The fixture checks establish behavior. The full export adapter, sustained ingestion, and production-scale latency need their own measurements.
+## Assumptions
 
-## Render setup
+- Blue Mesa's `member_key` is authoritative within a tenant. Other source IDs resolve by an existing alias or a unique exact birth-date and phone match. The official exports contain birth year only, so it is insufficient for that fallback.
+- A member page describes the open gaps at `snapshot_date`. A newer complete snapshot can close a previously reported gap omitted from that year. Qualifying claim evidence is matched by member, measure, and service year. The feed's received date orders revisions of the same derived claim.
+- The call worklist includes active members with phone permission, a stored number, and an open gap. An opt-out blocks calls. Rank by risk, open gap count, then oldest last contact. Treat missing contact time as unknown and sort it first within otherwise equal priorities. Golden IDs break ties.
 
-Deploy the Blueprint from master. It provisions a free Node web service and a free PostgreSQL database in the same region. Render supplies the internal DATABASE_URL and generates API_TOKEN. The database accepts connections on Render’s private network. Free PostgreSQL storage expires 30 days after creation.
+## Data issues, handling, and impact
 
-Verify the health endpoint and run the before, after, and replay walkthrough at the hosted URL. Run authenticated ingest and lookup to exercise the hosted PostgreSQL connection.
+| Observed in the supplied files | Handling | Result |
+| --- | --- | --- |
+| 30 normalized phone numbers occur on multiple member rows | Keep the tenant and export key as the identity | All 115 distinct member keys stay separate |
+| UTC and offset timestamps, plus 23 missing last-contact times | Normalize valid timestamps to UTC and preserve missing values | Contact ordering is consistent and unknown dates stay visible |
+| 10 pending members, 10 do-not-contact flags, and 4 rows without phone permission | Filter worklist eligibility using enrollment and both consent fields | Outreach excludes those rows when applying eligibility |
+| Claims lack claim IDs and include four informational rows | Derive a key from member, code, and service date. Only a recognized measure marked `closes_gap` counts as closure evidence | Replays stay safe and informational claims preserve gap status |
+| Four gap-closing claims arrive separately from the snapshot | Apply the matching service-year evidence before generating each worklist | Four gaps close and one member leaves the queue |
 
-- [Deploy an Express service on Render](https://render.com/docs/deploy-node-express-app)
-- [Configure Render Blueprints](https://render.com/docs/infrastructure-as-code)
+Rejected input rows are quarantined with a reason and can be replayed after correction. Application logs and URLs omit member identifiers. Worklist UI, live polling, SMS export, metrics, and a full merge audit trail are outside this submission.
+
+## Scaling note
+
+For 5 million records per tenant, enqueue each 100-record page with tenant, feed, and delivery identity. Use bounded per-tenant queues and cap requests at the upstream rate of 10 per second. Slow publishers when queue depth or database latency rises. Retry transient failures with exponential backoff and respect upstream `Retry-After`. Acknowledge a page after its transaction commits. A repeated page returns its receipt and rows repeated in a different delivery are skipped by their version keys.
+
+PostgreSQL gives transactional merge, replay, and quarantine updates, plus indexed tenant, source alias, and care-manager reads. A per-tenant writer lock keeps page and row decisions consistent and limits parallel write throughput for a single tenant. At higher volume, test a partitioned worker strategy that preserves identity and claim order. Measure lookup p95 under concurrent imports against the 200 ms target before claiming it.
+
+## AI usage
+
+I used ChatGPT/Codex to summarize the kickoff, draft the data model and endpoints, implement and test the service, and prepare the README. The first AI draft implemented name-prefix search. Comparing it with the full Stage 2 brief showed that the search and worklist must use care-manager assignment, so the API was revised. I selected Node.js and Express, chose Render PostgreSQL, supplied the four assessment exports, and merged the earlier demo PRs. The Stage 2 changes were verified locally using the supplied exports and tenant-isolation tests.
