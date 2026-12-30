@@ -5,11 +5,9 @@ import express from 'express';
 
 import {DEFAULT_TENANT, InputIssue} from './contracts.js';
 import {memoryDatabase, mysqlDatabase, postgresDatabase} from './database.js';
-import {runDemo} from './demo.js';
 import {Gravity, NotFound} from './service.js';
 
 const index = fileURLToPath(new URL('../public/index.html', import.meta.url));
-const docs = fileURLToPath(new URL('../public/docs.html', import.meta.url));
 
 function tenantMiddleware(database, enrollmentSource, apiToken, tenantTokens) {
   if (!tenantTokens || typeof tenantTokens !== 'object' || Array.isArray(tenantTokens)) {
@@ -68,6 +66,7 @@ export function createApp(database, {apiToken, enrollmentSource, tenantTokens = 
   api.post('/members/lookup', async (request, response) => response.json(await response.locals.gravity.lookupMember(request.body)));
   api.post('/members/search', async (request, response) => response.json(await response.locals.gravity.searchMembers(request.body)));
   api.post('/queue', async (request, response) => response.json(await response.locals.gravity.worklist(request.body)));
+  api.get('/status', async (_request, response) => response.json(await response.locals.gravity.importStatus()));
   app.use('/v1', api);
 
   app.get('/healthz', (_request, response) => response.set('Cache-Control', 'no-store').json({status: 'ok'}));
@@ -81,8 +80,6 @@ export function createApp(database, {apiToken, enrollmentSource, tenantTokens = 
       return response.status(503).json({status: 'unavailable'});
     }
   });
-  app.get('/demo/scenario', async (_request, response) => response.set('Cache-Control', 'no-store').json(await runDemo()));
-  app.get('/docs', (_request, response) => response.sendFile(docs));
   app.get('/', (_request, response) => response.sendFile(index));
 
   app.use((_request, response) => response.status(404).json({detail: 'Endpoint was not found'}));
