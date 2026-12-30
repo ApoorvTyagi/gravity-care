@@ -2,6 +2,7 @@ const DATE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
 const EVENT = /^([0-9]{4}-[0-9]{2}-[0-9]{2})T((?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])(?:\.([0-9]{1,6}))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$/;
 const SOURCE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const MEASURE = /^[A-Z][A-Z0-9-]{0,15}$/;
+const GAP_MEASURES = new Set(['EED', 'BCS-E', 'CBP']);
 
 export class InputIssue extends Error {}
 
@@ -81,12 +82,61 @@ export function validateSource(source) {
   return typeof source === 'string' && SOURCE.test(source) ? source : fail('source');
 }
 
-export function parsePage(input) {
+export function parsePage(input, enrollmentSource = 'enrollment') {
   const page = object(input, 'page');
+  const isExport = Object.hasOwn(page, 'data');
+  const rows = isExport ? page.data : page.rows;
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) fail('rows');
+  if (isExport) {
+    const isMemberPage = Object.hasOwn(page, 'page') || Object.hasOwn(page, 'snapshot_date');
+    const snapshotDate = isMemberPage ? date(page.snapshot_date, 'snapshot_date') : null;
+    return {
+      source: enrollmentSource,
+      feed: isMemberPage ? 'members' : 'claims',
+      format: 'blue-mesa',
+      snapshot_date: snapshotDate,
+      rows
+    };
+  }
   const source = validateSource(page.source);
   if (!['members', 'claims'].includes(page.feed)) fail('feed');
-  if (!Array.isArray(page.rows) || page.rows.length < 1 || page.rows.length > 100) fail('rows');
-  return {source, feed: page.feed, rows: page.rows};
+  return {source, feed: page.feed, format: 'canonical', snapshot_date: null, rows};
+}
+
+export function parseMemberLookup(input) {
+  const lookup = object(input, 'lookup');
+  const keys = ['member_id', 'member_key', 'source_member_id'].filter(key => Object.hasOwn(lookup, key));
+  if (keys.length !== 1) fail('lookup');
+  const [key] = keys;
+  const member = field(lookup, [key], id, required);
+  if (key !== 'source_member_id' && Object.hasOwn(lookup, 'source')) fail('lookup');
+  return {...(key === 'source_member_id' ? {source: validateSource(lookup.source)} : {}), [key]: member};
+}
+
+function careManager(value, name) {
+  return boundedText(120)(value, name).normalize('NFC');
+}
+
+export function parseManagerFilter(input) {
+  const filter = object(input, 'filter');
+  const manager = field(filter, ['care_manager'], careManager, required);
+  const {limit = 20, offset = 0} = filter;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('limit');
+  if (!Number.isSafeInteger(offset) || offset < 0) fail('offset');
+  return {care_manager: manager, limit, offset};
+}
+
+function enrollmentStatus(value, name) {
+  return ['active', 'pending', 'deceased'].includes(value) ? value : fail(name);
+}
+
+function contactPrefs(value) {
+  const prefs = object(value, 'contact_prefs');
+  return {
+    phone: field(prefs, ['phone'], boolean, required),
+    sms: field(prefs, ['sms'], boolean),
+    do_not_contact: field(prefs, ['do_not_contact'], boolean, required)
+  };
 }
 
 function parseGap(input) {
@@ -123,13 +173,64 @@ export function parseRow(input, feed) {
   const gaps = Object.hasOwn(row, 'gaps') ? row.gaps : [];
   if (!Array.isArray(gaps) || gaps.length > 50) fail('gaps');
   const risk = (value, name) => Number.isFinite(value) && value >= 0 && value <= 100 ? value : fail(name);
+  const prefs = field(row, ['contact_prefs'], contactPrefs);
+  const optedOut = field(row, ['call_opted_out', 'opted_out', 'do_not_call'], boolean);
   return {
     ...identity,
     display_name: field(row, ['display_name', 'name', 'full_name'], boundedText(120)),
     event_at: field(row, ['event_at', 'updated_at', 'as_of'], utc, required),
+    care_manager: field(row, ['care_manager'], careManager),
+    enrollment_status: field(row, ['enrollment_status'], enrollmentStatus),
+    preferred_language: field(row, ['preferred_language'], boundedText(24)),
+    contact_prefs: prefs,
     risk_score: field(row, ['risk_score'], risk),
-    call_opted_out: field(row, ['call_opted_out', 'opted_out', 'do_not_call'], boolean),
+    call_opted_out: prefs ? prefs.do_not_contact || !prefs.phone || optedOut === true : optedOut,
     last_contact_at: field(row, ['last_contact_at'], utc),
+    last_contact_outcome: field(row, ['last_contact_outcome'], boundedText(40)),
     gaps: gaps.map(parseGap)
+  };
+}
+
+export function parseBlueMesaRow(input, feed, snapshotDate) {
+  const row = object(input, 'row');
+  const memberKey = field(row, ['member_key'], id, required);
+  if (feed === 'claims') {
+    const code = field(row, ['code'], measure, required);
+    const serviceDate = field(row, ['service_date'], date, required);
+    const receivedDate = field(row, ['received_date'], date, required);
+    if (receivedDate < serviceDate) fail('received_date');
+    return {
+      source_member_id: memberKey,
+      date_of_birth: null,
+      phone: null,
+      claim_id: null,
+      measure: code,
+      service_date: serviceDate,
+      qualifies: row.note === 'closes_gap' && GAP_MEASURES.has(code),
+      event_at: utc(receivedDate + 'T00:00:00Z')
+    };
+  }
+
+  const firstName = field(row, ['first_name'], boundedText(60), required);
+  const lastName = field(row, ['last_name'], boundedText(60), required);
+  const year = measureYear(Number(snapshotDate.slice(0, 4)));
+  if (!Array.isArray(row.open_gaps) || row.open_gaps.some(code => !GAP_MEASURES.has(code))) fail('open_gaps');
+  const gaps = [...new Set(row.open_gaps)].sort().map(code => ({measure: code, measure_year: year, status: 'open'}));
+  return {
+    ...parseRow({
+      member_id: memberKey,
+      display_name: firstName + ' ' + lastName,
+      phone: row.phone,
+      care_manager: field(row, ['care_manager'], careManager, required),
+      enrollment_status: field(row, ['enrollment_status'], enrollmentStatus, required),
+      preferred_language: row.preferred_language,
+      contact_prefs: field(row, ['contact_prefs'], object, required),
+      risk_score: row.risk_score,
+      last_contact_at: row.last_contact_at,
+      last_contact_outcome: row.last_contact_outcome,
+      event_at: snapshotDate + 'T00:00:00Z',
+      gaps
+    }, feed),
+    snapshot_year: year
   };
 }
