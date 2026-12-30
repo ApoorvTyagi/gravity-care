@@ -57,11 +57,16 @@ test('Blue Mesa imports retain manager scope, consent, and evidence of late gap 
   assert.equal((await service.worklist(filter)).members.length, 0);
   assert.equal((await service.worklist({...filter, care_manager: 'Manager B'})).members.length, 1);
   assert.deepEqual(await service.ingest(closingClaim), {...receipt, page_replayed: true});
+  const status = await service.importStatus();
+  assert.equal(status.record_counts.rejected_rows, 1);
+  assert.equal(status.flagged_rows[0].reason, 'invalid_value:last_contact_at');
+  assert.equal(status.last_ingest.feed, 'claims');
   const replay = await service.replay(members.quarantine[0].quarantine_id, {
     ...page.data[5],
     last_contact_at: '2026-12-20T09:00:00-06:00'
   });
   assert.equal(replay.outcome, 'accepted');
+  assert.deepEqual((await service.importStatus()).flagged_rows, []);
 });
 
 test('a newer complete snapshot closes a previously listed gap and older snapshots preserve that decision', async t => {
@@ -131,5 +136,9 @@ test('the supplied Stage 2 exports retain all counts and records after replay', 
     assert.equal((await service.ingest(page)).page_replayed, true);
   }
   assert.equal(await fingerprint(database), original, 'all tenant rows are identical after replay');
+  const {record_counts: counts} = await service.importStatus();
+  assert.equal(counts.golden_members, members.length);
+  assert.equal(counts.claims, recentClaims.data.length);
+  assert.equal(counts.import_pages, 3);
   t.diagnostic(`${members.length} member rows, ${managers.length} care managers, ${recentClaims.data.length} claims, ${closures} gap closures, worklist ${before} → ${after}`);
 });

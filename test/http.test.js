@@ -6,9 +6,15 @@ import {createApp} from '../src/app.js';
 import {memoryDatabase} from '../src/database.js';
 import {fixture} from '../src/demo.js';
 
-test('Express serves the demo and protects the persistent API contract', async t => {
+test('Express serves status and protects the tenant API contract', async t => {
   const database = await memoryDatabase();
-  const server = createApp(database, {
+  let databaseReady = true;
+  const server = createApp({
+    transaction(work, options) {
+      if (!databaseReady) throw new Error('Database unavailable');
+      return database.transaction(work, options);
+    }
+  }, {
     apiToken: 'synthetic-test-token',
     tenantTokens: {'second-tenant': 'second-tenant-test-token'}
   }).listen(0, '127.0.0.1');
@@ -26,10 +32,9 @@ test('Express serves the demo and protects the persistent API contract', async t
   assert.equal((await fetch(url + '/v1/queue', {method: 'POST'})).status, 401);
   assert.equal((await fetch(url + '/healthz')).status, 200);
   assert.equal((await fetch(url + '/readyz')).status, 200);
-  assert.match(await (await fetch(url + '/docs')).text(), /Gravity API/);
-  assert.match(await (await fetch(url)).text(), /Import late claim|After claim import/);
-  const demo = await (await fetch(url + '/demo/scenario')).json();
-  assert.equal(demo.after.member.gaps[0].status, 'closed');
+  assert.match(await (await fetch(url)).text(), /Gravity Care status/);
+  assert.equal((await fetch(url + '/demo/scenario')).status, 404);
+  assert.equal((await fetch(url + '/v1/status')).status, 401);
   const filters = {care_manager: 'Manager A', year: 2026};
   assert.equal((await (await call('/v1/queue', filters)).json()).members.length, 0);
   const enrollment = fixture('enrollment.json');
@@ -55,7 +60,14 @@ test('Express serves the demo and protects the persistent API contract', async t
   assert.equal(search.members[0].care_manager, 'Manager B');
   const isolatedSearch = await call('/v1/members/search', {care_manager: 'Manager B'}, {token: 'second-tenant-test-token'});
   assert.deepEqual((await isolatedSearch.json()).members, []);
+  const status = await (await fetch(url + '/v1/status', {headers: {Authorization: 'Bearer synthetic-test-token'}})).json();
+  assert.equal(status.record_counts.golden_members, 3);
+  const otherStatus = await fetch(url + '/v1/status', {headers: {Authorization: 'Bearer second-tenant-test-token'}});
+  assert.equal((await otherStatus.json()).record_counts.golden_members, 0);
   assert.equal((await call('/v1/queue', {...filters, limit: 1.5})).status, 422);
   assert.equal((await call('/v1/queue', {year: 2026})).status, 422);
   assert.equal((await call('/v1/members/lookup', {})).status, 422);
+  databaseReady = false;
+  assert.equal((await fetch(url + '/healthz')).status, 200);
+  assert.equal((await fetch(url + '/readyz')).status, 503);
 });
