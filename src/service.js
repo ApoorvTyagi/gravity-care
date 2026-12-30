@@ -1,6 +1,9 @@
 import {createHash, randomUUID} from 'node:crypto';
 
-import {DEFAULT_TENANT, InputIssue, parsePage, parseRow, utc, validateSource} from './contracts.js';
+import {
+  DEFAULT_TENANT, InputIssue, measureYear, parseBlueMesaRow, parseManagerFilter, parseMemberLookup,
+  parsePage, parseRow, utc, validateSource
+} from './contracts.js';
 import {callQueue, OPEN_GAP} from './outreach.js';
 
 function canonical(value) {
@@ -37,8 +40,8 @@ export class Gravity {
   }
 
   ingest(input) {
-    const page = parsePage(input);
-    const pageVersion = digest(page.rows);
+    const page = parsePage(input, this.enrollmentSource);
+    const pageVersion = digest(page.format === 'canonical' ? page.rows : [page.format, page.snapshot_date, page.rows]);
     return this.database.transaction(async db => {
       const previous = await db.one(
         'SELECT batch_id FROM import_batches WHERE tenant_id = ? AND source = ? AND feed = ? AND page_digest = ?',
@@ -49,12 +52,12 @@ export class Gravity {
       const batchId = id();
       const counts = {received: page.rows.length, accepted: 0, duplicates: 0, quarantined: 0};
       await db.run(
-        'INSERT INTO import_batches (tenant_id, batch_id, source, feed, page_digest, created_at, summary) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [this.tenantId, batchId, page.source, page.feed, pageVersion, now(), JSON.stringify(counts)]
+        'INSERT INTO import_batches (tenant_id, batch_id, source, feed, page_digest, created_at, format, snapshot_date, summary) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [this.tenantId, batchId, page.source, page.feed, pageVersion, now(), page.format, page.snapshot_date, JSON.stringify(counts)]
       );
       for (const [index, row] of page.rows.entries()) {
-        const result = await this.applyRow(db, page.source, page.feed, row);
+        const result = await this.applyRow(db, page, row);
         counts[result.outcome]++;
         if (result.reason) {
           await db.run(
@@ -97,14 +100,15 @@ export class Gravity {
   replay(quarantineId, correctedRow) {
     return this.database.transaction(async db => {
       const entry = await db.one(
-        'SELECT q.*, b.source, b.feed FROM quarantine AS q JOIN import_batches AS b USING (tenant_id, batch_id) ' +
+        'SELECT q.*, b.source, b.feed, b.format, b.snapshot_date ' +
+          'FROM quarantine AS q JOIN import_batches AS b USING (tenant_id, batch_id) ' +
           'WHERE q.tenant_id = ? AND q.quarantine_id = ?',
         [this.tenantId, quarantineId]
       );
       if (!entry) throw new NotFound('Quarantined row was not found');
       if (entry.resolved_at !== null) return {quarantine_id: quarantineId, outcome: 'already_resolved'};
       const row = correctedRow ?? decode(entry.payload);
-      const result = await this.applyRow(db, entry.source, entry.feed, row);
+      const result = await this.applyRow(db, entry, row);
       if (result.reason) {
         await db.run('UPDATE quarantine SET attempts = attempts + 1, reason = ? WHERE tenant_id = ? AND quarantine_id = ?', [
           result.reason, this.tenantId, quarantineId
@@ -118,10 +122,13 @@ export class Gravity {
     }, {tenantId: this.tenantId});
   }
 
-  async applyRow(db, source, feed, raw) {
+  async applyRow(db, {source, feed, format, snapshot_date: snapshotDate}, raw) {
     let row;
     try {
-      row = parseRow(raw, feed);
+      row = format === 'blue-mesa' ? parseBlueMesaRow(raw, feed, snapshotDate) : parseRow(raw, feed);
+      if (feed === 'claims' && row.claim_id === null) {
+        row.claim_id = 'derived-' + digest([row.source_member_id, row.measure, row.service_date]);
+      }
     } catch (error) {
       if (!(error instanceof InputIssue)) throw error;
       return {outcome: 'quarantined', reason: error.message};
@@ -191,27 +198,54 @@ export class Gravity {
     const memberId = await this.resolveMember(db, source, row, enrollment);
     const member = await db.one('SELECT * FROM members WHERE tenant_id = ? AND member_id = ?', [this.tenantId, memberId]);
     const clocks = decode(member.field_versions);
-    for (const key of ['display_name', 'date_of_birth', 'phone', 'risk_score', 'call_opted_out']) {
+    for (const key of [
+      'display_name', 'date_of_birth', 'phone', 'care_manager', 'enrollment_status', 'preferred_language',
+      'contact_prefs', 'risk_score', 'call_opted_out'
+    ]) {
       const value = row[key];
-      if (value === null || (key === 'call_opted_out' && value === false && !enrollment)) continue;
-      const clock = [row.event_at, Number(key === 'call_opted_out' && value === true), Number(enrollment), source, version];
+      const consent = key === 'call_opted_out' || key === 'contact_prefs';
+      if (value === null || (consent && row.call_opted_out === false && !enrollment)) continue;
+      const clock = [row.event_at, Number(consent && row.call_opted_out === true), Number(enrollment), source, version];
       if (wins(clock, clocks[key])) {
-        member[key] = key === 'call_opted_out' ? Number(value) : value;
+        if (key === 'call_opted_out') member[key] = Number(value);
+        else if (key === 'contact_prefs') member[key] = JSON.stringify(value);
+        else member[key] = value;
         clocks[key] = clock;
       }
     }
-    if (row.last_contact_at && row.last_contact_at > (member.last_contact_at ?? '')) {
+    const contactClock = [row.last_contact_at, row.event_at, version];
+    const previousContact = clocks.last_contact ?? (member.last_contact_at ? [member.last_contact_at, '', ''] : null);
+    if (row.last_contact_at && wins(contactClock, previousContact)) {
+      if (row.last_contact_outcome !== null || row.last_contact_at !== member.last_contact_at) {
+        member.last_contact_outcome = row.last_contact_outcome;
+      }
       member.last_contact_at = row.last_contact_at;
+      clocks.last_contact = contactClock;
     }
     await db.run(
-      'UPDATE members SET display_name = ?, date_of_birth = ?, phone = ?, risk_score = ?, ' +
-        'call_opted_out = ?, last_contact_at = ?, field_versions = ? WHERE tenant_id = ? AND member_id = ?',
+      'UPDATE members SET display_name = ?, date_of_birth = ?, phone = ?, care_manager = ?, enrollment_status = ?, ' +
+        'preferred_language = ?, contact_prefs = ?, risk_score = ?, call_opted_out = ?, last_contact_at = ?, ' +
+        'last_contact_outcome = ?, field_versions = ? WHERE tenant_id = ? AND member_id = ?',
       [
-        member.display_name, member.date_of_birth, member.phone, member.risk_score, member.call_opted_out,
-        member.last_contact_at, JSON.stringify(clocks), this.tenantId, memberId
+        member.display_name, member.date_of_birth, member.phone, member.care_manager, member.enrollment_status,
+        member.preferred_language, member.contact_prefs, member.risk_score, member.call_opted_out,
+        member.last_contact_at, member.last_contact_outcome, JSON.stringify(clocks), this.tenantId, memberId
       ]
     );
     for (const gap of row.gaps) await this.mergeReportedGap(db, memberId, enrollment, row.event_at, gap);
+    if (row.snapshot_year !== undefined) {
+      const reportedOpen = new Set(row.gaps.map(gap => gap.measure));
+      const existingGaps = await db.all(
+        'SELECT measure FROM care_gaps WHERE tenant_id = ? AND member_id = ? AND measure_year = ?',
+        [this.tenantId, memberId, row.snapshot_year]
+      );
+      for (const {measure} of existingGaps) {
+        if (reportedOpen.has(measure)) continue;
+        await this.mergeReportedGap(db, memberId, enrollment, row.event_at, {
+          measure, measure_year: row.snapshot_year, status: 'closed', event_at: null
+        });
+      }
+    }
   }
 
   async mergeReportedGap(db, memberId, enrollment, eventAt, gap) {
@@ -258,6 +292,26 @@ export class Gravity {
     return this.database.transaction(db => this.memberView(db, memberId));
   }
 
+  lookupMember(input) {
+    const {member_id: id, member_key: key, source, source_member_id: sourceId} = parseMemberLookup(input);
+    if (id) return this.member(id);
+    if (key) return this.memberBySource(this.enrollmentSource, key);
+    return this.memberBySource(source, sourceId);
+  }
+
+  searchMembers(input) {
+    const filters = parseManagerFilter(input);
+    const {care_manager: manager, limit, offset} = filters;
+    return this.database.transaction(async db => {
+      const members = await db.all(
+        'SELECT member_id, display_name, care_manager, enrollment_status FROM members ' +
+          'WHERE tenant_id = ? AND care_manager = ? ORDER BY member_id LIMIT ' + limit + ' OFFSET ' + offset,
+        [this.tenantId, manager]
+      );
+      return {...filters, members};
+    });
+  }
+
   memberBySource(source, sourceMemberId) {
     return this.database.transaction(async db => {
       const alias = await db.one('SELECT member_id FROM member_aliases WHERE tenant_id = ? AND source = ? AND source_member_id = ?', [
@@ -270,11 +324,12 @@ export class Gravity {
 
   async memberView(db, memberId) {
     const member = await db.one(
-      'SELECT member_id, display_name, risk_score, call_opted_out, last_contact_at FROM members ' +
+      'SELECT member_id, display_name, care_manager, enrollment_status, preferred_language, contact_prefs, ' +
+        'risk_score, call_opted_out, last_contact_at, last_contact_outcome FROM members ' +
         'WHERE tenant_id = ? AND member_id = ?', [this.tenantId, memberId]
     );
     if (!member) throw new NotFound('Golden member was not found');
-    const {call_opted_out: optedOut, ...profile} = member;
+    const {call_opted_out: optedOut, contact_prefs: prefs, ...profile} = member;
     const sourceLinks = await db.all(
       'SELECT source, source_member_id FROM member_aliases WHERE tenant_id = ? AND member_id = ? ORDER BY source, source_member_id',
       [this.tenantId, memberId]
@@ -284,10 +339,23 @@ export class Gravity {
         'FROM care_gaps AS g WHERE g.tenant_id = ? AND g.member_id = ? ORDER BY g.measure_year DESC, g.measure',
       [this.tenantId, memberId]
     );
-    return {...profile, opted_out: optedOut === null ? null : Boolean(optedOut), source_links: sourceLinks, gaps};
+    return {
+      ...profile,
+      opted_out: optedOut === null ? null : Boolean(optedOut),
+      contact_prefs: decode(prefs),
+      source_links: sourceLinks,
+      gaps
+    };
   }
 
-  queue(year, limit, offset) {
-    return callQueue(this.database, this.tenantId, year, limit, offset);
+  queue(year, limit, offset, manager) {
+    return callQueue(this.database, this.tenantId, year, limit, offset, manager);
+  }
+
+  async worklist(input) {
+    const filters = parseManagerFilter(input);
+    const year = measureYear(input.year === undefined ? new Date().getUTCFullYear() : input.year);
+    const members = await this.queue(year, filters.limit, filters.offset, filters.care_manager);
+    return {...filters, measure_year: year, members};
   }
 }
