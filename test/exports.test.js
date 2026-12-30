@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 import {DEFAULT_TENANT} from '../src/contracts.js';
 import {memoryDatabase} from '../src/database.js';
@@ -94,15 +95,15 @@ async function fingerprint(database) {
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }
 
-test('the supplied Stage 2 exports retain all counts and records after replay', {
-  skip: !process.env.STAGE2_EXPORT_DIR
-}, async t => {
+test('the supplied Stage 2 exports retain all counts and records after replay', async t => {
   const {database, service} = await setup(t);
-  const load = async name => JSON.parse(await readFile(join(process.env.STAGE2_EXPORT_DIR, name), 'utf8'));
-  const [page1, page2, recentClaims, metadata] = await Promise.all([
-    load('members_page_1.json'), load('members_page_2.json'), load('recent_claims.json'), load('metadata.json')
+  const exportDir = process.env.STAGE2_EXPORT_DIR ?? fileURLToPath(new URL('../fixtures/', import.meta.url));
+  const load = async name => JSON.parse(await readFile(join(exportDir, name), 'utf8'));
+  const [page1, page2, recentClaims] = await Promise.all([
+    load('members_page_1.json'), load('members_page_2.json'), load('recent_claims.json')
   ]);
-  assert.equal(page1.page_size, metadata.pagination.page_size);
+  assert.equal(page1.page_size, 100);
+  assert.equal(page2.page_size, page1.page_size);
   assert.equal(page2.snapshot_date, page1.snapshot_date);
   assert.equal(page2.next_page, null);
   const members = [...page1.data, ...page2.data];

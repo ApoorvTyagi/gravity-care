@@ -13,7 +13,7 @@ Use Node.js 24. The local demo keeps data in memory. For durable operation, set 
 
 `API_TOKEN` authorizes the `blue-mesa` tenant. To configure additional tenants, set `TENANT_API_TOKENS` to a JSON object of tenant IDs and distinct private tokens. The request's bearer token selects the tenant. For a durable service, supply at least one token and keep its value in the deployment's environment settings.
 
-Place the four assessment downloads in a private local directory. Use `metadata.json` for the export contract. To verify with those exact files, run:
+The three supplied synthetic JSON exports are in `fixtures/`. `npm test` checks these files by default. To check copies from another directory, run:
 
     STAGE2_EXPORT_DIR=/path/to/exports npm test
 
@@ -21,7 +21,7 @@ To import through the API, run this in another terminal. Both member pages estab
 
     GRAVITY_URL=http://127.0.0.1:8000
     API_TOKEN=local-review-token
-    EXPORT_DIR=/path/to/exports
+    EXPORT_DIR=fixtures
 
     ingest() {
       curl -fsS -w '\n' "$GRAVITY_URL/v1/ingest" \
