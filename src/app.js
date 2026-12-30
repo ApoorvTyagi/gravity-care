@@ -3,21 +3,13 @@ import {once} from 'node:events';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import express from 'express';
 
-import {DEFAULT_TENANT, InputIssue, measureYear} from './contracts.js';
+import {DEFAULT_TENANT, InputIssue} from './contracts.js';
 import {memoryDatabase, mysqlDatabase, postgresDatabase} from './database.js';
 import {runDemo} from './demo.js';
 import {Gravity, NotFound} from './service.js';
 
 const index = fileURLToPath(new URL('../public/index.html', import.meta.url));
 const docs = fileURLToPath(new URL('../public/docs.html', import.meta.url));
-
-function numberQuery(value, fallback, field) {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'string' || !/^[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value))) {
-    throw new InputIssue('invalid_value:' + field);
-  }
-  return Number(value);
-}
 
 function tenantMiddleware(database, enrollmentSource, apiToken, tenantTokens) {
   if (!tenantTokens || typeof tenantTokens !== 'object' || Array.isArray(tenantTokens)) {
@@ -54,6 +46,10 @@ export function createApp(database, {apiToken, enrollmentSource, tenantTokens = 
   const app = express();
   app.disable('x-powered-by');
   const api = express.Router();
+  api.use((_request, response, next) => {
+    response.set('Cache-Control', 'no-store');
+    next();
+  });
   api.use(tenantMiddleware(database, enrollmentSource, apiToken, tenantTokens));
   api.use(express.json({limit: '1mb'}));
 
@@ -69,23 +65,15 @@ export function createApp(database, {apiToken, enrollmentSource, tenantTokens = 
     return response.json(await response.locals.gravity.replay(request.params.quarantineId, row));
   });
 
-  api.get('/members/by-source/:source/:sourceMemberId', async (request, response) => {
-    return response.json(await response.locals.gravity.memberBySource(request.params.source, request.params.sourceMemberId));
-  });
-  api.get('/members/:memberId', async (request, response) => {
-    return response.json(await response.locals.gravity.member(request.params.memberId));
-  });
-
-  api.get('/queue', async (request, response) => {
-    const year = measureYear(numberQuery(request.query.year, new Date().getUTCFullYear(), 'year'));
-    const limit = numberQuery(request.query.limit, 20, 'limit');
-    const offset = numberQuery(request.query.offset, 0, 'offset');
-    const members = await response.locals.gravity.queue(year, limit, offset);
-    return response.json({measure_year: year, limit, offset, members});
-  });
+  api.post('/members/lookup', async (request, response) => response.json(await response.locals.gravity.lookupMember(request.body)));
+  api.post('/members/search', async (request, response) => response.json(await response.locals.gravity.searchMembers(request.body)));
+  api.post('/queue', async (request, response) => response.json(await response.locals.gravity.worklist(request.body)));
   app.use('/v1', api);
 
-  app.get('/health', async (_request, response) => {
+  app.get('/healthz', (_request, response) => response.set('Cache-Control', 'no-store').json({status: 'ok'}));
+  // Keep the original probe working until the existing Render service adopts /readyz.
+  app.get(['/readyz', '/health'], async (_request, response) => {
+    response.set('Cache-Control', 'no-store');
     try {
       await database.transaction(db => db.one('SELECT 1'));
       return response.json({status: 'ok'});
@@ -97,12 +85,13 @@ export function createApp(database, {apiToken, enrollmentSource, tenantTokens = 
   app.get('/docs', (_request, response) => response.sendFile(docs));
   app.get('/', (_request, response) => response.sendFile(index));
 
+  app.use((_request, response) => response.status(404).json({detail: 'Endpoint was not found'}));
   app.use((error, _request, response, _next) => {
     if (error instanceof NotFound) return response.status(404).json({detail: error.message});
     if (error instanceof InputIssue || error.type === 'entity.parse.failed') {
       return response.status(422).json({detail: 'The request does not match the API contract'});
     }
-    if (error.type === 'entity.too.large') return response.status(413).json({detail: 'Import page exceeds the size limit'});
+    if (error.type === 'entity.too.large') return response.status(413).json({detail: 'Request body exceeds the size limit'});
     console.error('Gravity request failed', error.code ?? error.name);
     return response.status(500).json({detail: 'Request failed'});
   });
