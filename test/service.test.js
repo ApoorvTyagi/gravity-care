@@ -44,6 +44,38 @@ test('concurrent duplicate pages share one receipt and reshaped re-exports dedup
   assert.equal((await service.queue(year)).length, 2);
 });
 
+test('tenants can import the same keys, pages and claims without sharing any state', async t => {
+  const database = await memoryDatabase();
+  t.after(() => database.close());
+  const first = new Gravity(database, 'enrollment', 'first-tenant');
+  const second = new Gravity(database, 'enrollment', 'second-tenant');
+  const page = fixture('enrollment.json');
+  const [firstBatch, secondBatch] = await Promise.all([first.ingest(page), second.ingest(page)]);
+  assert.equal(firstBatch.page_replayed, false);
+  assert.equal(secondBatch.page_replayed, false);
+  assert.notEqual(firstBatch.batch_id, secondBatch.batch_id);
+  assert.ok((await first.ingest(page)).page_replayed);
+  await assert.rejects(second.receipt(firstBatch.batch_id), NotFound);
+
+  const firstMember = await first.memberBySource('enrollment', externalId);
+  const secondMember = await second.memberBySource('enrollment', externalId);
+  assert.notEqual(firstMember.member_id, secondMember.member_id);
+  await assert.rejects(second.member(firstMember.member_id), NotFound);
+  await assert.rejects(database.transaction(db => db.run(
+    'INSERT INTO member_aliases (tenant_id, source, source_member_id, member_id) VALUES (?, ?, ?, ?)',
+    ['second-tenant', 'claims', 'bad-reference', firstMember.member_id]
+  ), {tenantId: 'second-tenant'}), /FOREIGN KEY constraint failed/);
+
+  const claims = fixture('late-claim.json');
+  claims.rows.push({...claims.rows[0], claim_id: 'invalid-date', service_date: 'bad-date'});
+  const receipt = await first.ingest(claims);
+  await assert.rejects(second.replay(receipt.quarantine[0].quarantine_id), NotFound);
+  assert.equal((await first.member(firstMember.member_id)).gaps[0].status, 'closed');
+  assert.equal((await second.member(secondMember.member_id)).gaps[0].status, 'open');
+  assert.equal((await first.queue(year)).length, 1);
+  assert.equal((await second.queue(year)).length, 2);
+});
+
 test('a stale member snapshot preserves newer profile fields and qualifying claim evidence', async t => {
   const service = await setup(t);
   await service.ingest(fixture('care-team.json'));
