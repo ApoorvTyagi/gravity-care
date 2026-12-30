@@ -5,6 +5,8 @@ const MEASURE = /^[A-Z][A-Z0-9-]{0,15}$/;
 
 export class InputIssue extends Error {}
 
+export const DEFAULT_TENANT = 'blue-mesa';
+
 function fail(field) {
   throw new InputIssue('invalid_value:' + field);
 }
