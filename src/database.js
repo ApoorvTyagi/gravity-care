@@ -4,10 +4,12 @@ const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
   .split(';').map(statement => statement.trim()).filter(Boolean);
 
 const indexes = [
-  ['members', 'members_identity_idx', 'date_of_birth, phone'],
-  ['member_aliases', 'aliases_member_idx', 'member_id'],
-  ['care_gaps', 'gaps_queue_idx', 'measure_year, reported_status, member_id'],
-  ['claims', 'claims_gap_idx', 'member_id, measure, measure_year, qualifies']
+  ['members', 'members_identity_idx', 'tenant_id, date_of_birth, phone'],
+  ['members', 'members_manager_idx', 'tenant_id, care_manager, member_id'],
+  ['member_aliases', 'aliases_member_idx', 'tenant_id, member_id'],
+  ['care_gaps', 'gaps_queue_idx', 'tenant_id, measure_year, reported_status, member_id'],
+  ['claims', 'claims_gap_idx', 'tenant_id, member_id, measure, measure_year, qualifies'],
+  ['import_batches', 'batches_latest_idx', 'tenant_id, created_at, batch_id']
 ];
 
 function sqlApi(all, run) {
@@ -63,7 +65,6 @@ async function initializeMysql(pool) {
     for (const statement of schema) {
       await connection.query(statement + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     }
-    await db.run('INSERT IGNORE INTO ingest_writer (lock_id) VALUES (1)');
     for (const [table, name, columns] of indexes) {
       // MySQL already indexes this foreign key.
       if (table === 'member_aliases') continue;
@@ -93,16 +94,17 @@ export async function mysqlDatabase(url, {tls = true, ca} = {}) {
     throw error;
   }
   return {
-    async transaction(work, {write = false} = {}) {
+    async transaction(work, {tenantId} = {}) {
       const connection = await pool.getConnection();
       let reusable = true;
       try {
         // Pin a consistent snapshot for reads even if the host changes its default isolation.
         await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        await connection.query(write ? 'START TRANSACTION' : 'START TRANSACTION READ ONLY');
+        await connection.query(tenantId ? 'START TRANSACTION' : 'START TRANSACTION READ ONLY');
         const db = mysqlApi(connection);
-        if (write && !await db.one('SELECT lock_id FROM ingest_writer WHERE lock_id = 1 FOR UPDATE')) {
-          throw new Error('The ingest write lock is missing');
+        if (tenantId) {
+          await db.run('INSERT IGNORE INTO ingest_writer (tenant_id) VALUES (?)', [tenantId]);
+          await db.one('SELECT tenant_id FROM ingest_writer WHERE tenant_id = ? FOR UPDATE', [tenantId]);
         }
         const result = await work(db);
         await connection.commit();
@@ -177,9 +179,10 @@ export async function postgresDatabase(url) {
 
   try {
     await postgresTransaction(pool, 'BEGIN', async db => {
-      await db.run('SELECT pg_advisory_xact_lock(418754, 16740)');
+      await db.run('SELECT pg_advisory_xact_lock(418754, 16741)');
+      await db.run('CREATE SCHEMA IF NOT EXISTS gravity_stage2');
+      await db.run('SET LOCAL search_path TO gravity_stage2');
       for (const statement of schema) await db.run(statement);
-      await db.run('INSERT INTO ingest_writer (lock_id) VALUES (1) ON CONFLICT DO NOTHING');
       for (const [table, name, columns] of indexes) {
         await db.run('CREATE INDEX IF NOT EXISTS ' + name + ' ON ' + table + ' (' + columns + ')');
       }
@@ -190,12 +193,14 @@ export async function postgresDatabase(url) {
   }
 
   return {
-    transaction(work, {write = false} = {}) {
+    transaction(work, {tenantId} = {}) {
       // READ COMMITTED lets a waiting writer see receipts committed by the previous holder of the lock.
-      const begin = write ? 'BEGIN ISOLATION LEVEL READ COMMITTED' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
+      const begin = tenantId ? 'BEGIN ISOLATION LEVEL READ COMMITTED' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
       return postgresTransaction(pool, begin, async db => {
-        if (write && !await db.one('SELECT lock_id FROM ingest_writer WHERE lock_id = 1 FOR UPDATE')) {
-          throw new Error('The ingest write lock is missing');
+        await db.run('SET LOCAL search_path TO gravity_stage2');
+        if (tenantId) {
+          await db.run('INSERT INTO ingest_writer (tenant_id) VALUES (?) ON CONFLICT DO NOTHING', [tenantId]);
+          await db.one('SELECT tenant_id FROM ingest_writer WHERE tenant_id = ? FOR UPDATE', [tenantId]);
         }
         return work(db);
       });
@@ -211,7 +216,6 @@ export async function memoryDatabase() {
   const connection = new DatabaseSync(':memory:');
   connection.exec('PRAGMA foreign_keys = ON');
   for (const statement of schema) connection.exec(statement);
-  connection.exec('INSERT INTO ingest_writer (lock_id) VALUES (1)');
   for (const [table, name, columns] of indexes) {
     connection.exec('CREATE INDEX ' + name + ' ON ' + table + ' (' + columns + ')');
   }
@@ -221,10 +225,13 @@ export async function memoryDatabase() {
   );
   let previous = Promise.resolve();
   return {
-    transaction(work, {write = false} = {}) {
+    transaction(work, {tenantId} = {}) {
       const operation = previous.then(async () => {
-        connection.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
+        connection.exec(tenantId ? 'BEGIN IMMEDIATE' : 'BEGIN');
         try {
+          if (tenantId) {
+            await db.run('INSERT INTO ingest_writer (tenant_id) VALUES (?) ON CONFLICT DO NOTHING', [tenantId]);
+          }
           const result = await work(db);
           connection.exec('COMMIT');
           return result;
