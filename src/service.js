@@ -312,6 +312,34 @@ export class Gravity {
     });
   }
 
+  importStatus() {
+    return this.database.transaction(async db => {
+      const counts = await db.one([
+        'SELECT (SELECT COUNT(*) FROM members WHERE tenant_id = ?) AS golden_members,',
+        '(SELECT COUNT(*) FROM care_gaps WHERE tenant_id = ?) AS care_gaps,',
+        '(SELECT COUNT(*) FROM claims WHERE tenant_id = ?) AS claims,',
+        '(SELECT COUNT(*) FROM import_batches WHERE tenant_id = ?) AS import_pages,',
+        '(SELECT COUNT(*) FROM quarantine WHERE tenant_id = ?) AS rejected_rows,',
+        '(SELECT COUNT(*) FROM quarantine WHERE tenant_id = ? AND resolved_at IS NULL) AS unresolved_rows'
+      ].join(' '), Array(6).fill(this.tenantId));
+      const batch = await db.one(
+        'SELECT created_at, feed, summary FROM import_batches WHERE tenant_id = ? ORDER BY created_at DESC, batch_id DESC LIMIT 1',
+        [this.tenantId]
+      );
+      const flagged = await db.all(
+        'SELECT b.created_at, b.feed, q.line_number AS row_number, q.reason FROM quarantine AS q ' +
+          'JOIN import_batches AS b USING (tenant_id, batch_id) WHERE q.tenant_id = ? AND q.resolved_at IS NULL ' +
+          'ORDER BY b.created_at DESC, b.batch_id DESC, q.line_number LIMIT 25',
+        [this.tenantId]
+      );
+      return {
+        last_ingest: batch ? {created_at: batch.created_at, feed: batch.feed, counts: decode(batch.summary)} : null,
+        record_counts: Object.fromEntries(Object.entries(counts).map(([key, count]) => [key, Number(count)])),
+        flagged_rows: flagged
+      };
+    });
+  }
+
   memberBySource(source, sourceMemberId) {
     return this.database.transaction(async db => {
       const alias = await db.one('SELECT member_id FROM member_aliases WHERE tenant_id = ? AND source = ? AND source_member_id = ?', [
