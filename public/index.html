@@ -4,35 +4,130 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gravity Care status</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      line-height: 1.5;
+      color: #182824;
+      background: #f4f7f6;
+      --border: #dbe5e1;
+      --muted: #495d55;
+      --accent: #18604d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main {
+      display: grid;
+      gap: 1rem;
+      max-width: 48rem;
+      margin: 0 auto;
+      padding: clamp(1rem, 5vw, 2.5rem);
+    }
+    h1, h2, h3 { margin: 0; line-height: 1.25; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.125rem); }
+    h2 { margin-bottom: .75rem; font-size: 1.25rem; }
+    h3 { margin-top: 1rem; font-size: 1rem; }
+    .panel {
+      min-width: 0;
+      padding: clamp(1rem, 4vw, 1.5rem);
+      border: 1px solid var(--border);
+      border-radius: .75rem;
+      background: #fff;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      margin: 0;
+    }
+    dt, dd {
+      margin: 0;
+      padding: .5rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+    dt { color: var(--muted); }
+    dd {
+      padding-left: 1rem;
+      text-align: right;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+    }
+    form { display: grid; gap: .5rem; }
+    #status-form { margin-top: 1rem; }
+    label { font-size: .9375rem; font-weight: 600; }
+    .form-controls {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: .625rem;
+    }
+    input, button {
+      min-height: 2.75rem;
+      padding: .5rem .75rem;
+      border-radius: .375rem;
+      font: inherit;
+    }
+    input {
+      width: 100%;
+      min-width: 0;
+      color: inherit;
+      border: 1px solid #849b91;
+      background: #fff;
+    }
+    button {
+      color: #fff;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      cursor: pointer;
+    }
+    button:hover { background: #124d3d; }
+    input:focus-visible, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    p { margin: .5rem 0; }
+    #last-ingest { color: var(--muted); overflow-wrap: anywhere; }
+    [role="status"] { margin: .5rem 0 0; }
+    [role="status"]:empty { margin: 0; }
+    ul { margin: .5rem 0 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+    @media (max-width: 30rem) {
+      .form-controls { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
 </head>
 <body>
   <main>
     <h1>Gravity Care status</h1>
-    <dl>
-      <dt>API</dt>
-      <dd id="healthz" aria-live="polite">Checking…</dd>
-      <dt>Database</dt>
-      <dd id="readyz" aria-live="polite">Checking…</dd>
-    </dl>
-    <form id="status-form" method="post">
-      <label for="token">Tenant API token</label>
-      <input id="token" type="password" autocomplete="off" required>
-      <button type="submit">Load import status</button>
-    </form>
-    <p id="message" role="status"></p>
-    <section id="import-status" hidden>
+    <section class="panel" aria-label="Service status">
+      <dl>
+        <dt>API</dt>
+        <dd id="healthz" aria-live="polite">Checking…</dd>
+        <dt>Database</dt>
+        <dd id="readyz" aria-live="polite">Checking…</dd>
+      </dl>
+      <form id="status-form" method="post">
+        <label for="token">Tenant API token</label>
+        <div class="form-controls">
+          <input id="token" type="password" autocomplete="off" required>
+          <button type="submit">Load import status</button>
+        </div>
+      </form>
+      <p id="message" role="status"></p>
+    </section>
+    <section class="panel" id="import-status" hidden>
       <h2>Imports</h2>
       <p id="last-ingest"></p>
       <dl id="counts"></dl>
-      <h2>Unresolved rejected rows</h2>
+      <h3>Unresolved rejected rows</h3>
       <ul id="flags"></ul>
     </section>
-    <section>
+    <section class="panel">
       <h2>Lumenfield SMS export</h2>
       <form id="sms-export-form" method="post">
         <label for="sms-token">Lumenfield export token</label>
-        <input id="sms-token" type="password" autocomplete="off" required>
-        <button type="submit">Download CSV</button>
+        <div class="form-controls">
+          <input id="sms-token" type="password" autocomplete="off" required>
+          <button type="submit">Download CSV</button>
+        </div>
       </form>
       <p id="sms-message" role="status"></p>
     </section>
