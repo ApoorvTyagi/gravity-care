@@ -96,3 +96,20 @@ CREATE TABLE IF NOT EXISTS quarantine (
     UNIQUE (tenant_id, batch_id, line_number),
     FOREIGN KEY (tenant_id, batch_id) REFERENCES import_batches (tenant_id, batch_id)
 );
+
+CREATE TABLE IF NOT EXISTS lumenfield_sms_aliases (
+    tenant_id VARCHAR(40) NOT NULL,
+    source VARCHAR(40) NOT NULL,
+    source_member_id VARCHAR(100) NOT NULL,
+    export_id VARCHAR(36) NOT NULL,
+    issued_at VARCHAR(24) NOT NULL,
+    PRIMARY KEY (tenant_id, source, source_member_id)
+);
+
+CREATE TABLE IF NOT EXISTS lumenfield_sms_quarantine (
+    tenant_id VARCHAR(40) NOT NULL,
+    member_id VARCHAR(34) NOT NULL,
+    reason VARCHAR(40) NOT NULL,
+    PRIMARY KEY (tenant_id, member_id),
+    FOREIGN KEY (tenant_id, member_id) REFERENCES members (tenant_id, member_id) ON DELETE CASCADE
+);

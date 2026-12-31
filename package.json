@@ -6,7 +6,7 @@
   "engines": { "node": ">=24 <25" },
   "scripts": {
     "start": "node src/app.js",
-    "test": "node --test test/service.test.js test/exports.test.js",
+    "test": "node --test test/service.test.js test/exports.test.js test/lumenfield.test.js",
     "test:http": "node --test test/http.test.js",
     "test:mysql": "node --test test/mysql.test.js",
     "test:postgres": "node --test test/postgres.test.js"

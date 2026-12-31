@@ -16,7 +16,9 @@ test('Express serves status and protects the tenant API contract', async t => {
     }
   }, {
     apiToken: 'synthetic-test-token',
-    tenantTokens: {'second-tenant': 'second-tenant-test-token'}
+    tenantTokens: {'second-tenant': 'second-tenant-test-token'},
+    lumenfieldToken: 'synthetic-lumenfield-token',
+    lumenfieldCampaigns: '{"EED":"RMD-X","BCS-E":"RMD-Y","CBP":"RMD-Z"}'
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -45,6 +47,17 @@ test('Express serves status and protects the tenant API contract', async t => {
   }
   assert.equal((await (await call('/v1/queue', filters)).json()).members.length, 0);
   assert.equal((await (await call('/v1/queue', {...filters, care_manager: 'Manager B'})).json()).members.length, 1);
+  const smsPath = url + '/v1/exports/lumenfield/sms';
+  assert.equal((await fetch(smsPath)).status, 401);
+  assert.equal((await fetch(smsPath, {headers: {Authorization: 'Bearer synthetic-test-token'}})).status, 401);
+  const vendorHeaders = {Authorization: 'Bearer synthetic-lumenfield-token'};
+  const sms = await fetch(smsPath, {headers: vendorHeaders});
+  assert.equal(sms.status, 200);
+  assert.match(sms.headers.get('content-type'), /^text\/csv\b/);
+  assert.match(sms.headers.get('content-disposition'), /attachment/);
+  assert.equal(sms.headers.get('cache-control'), 'private, no-store');
+  assert.match(await sms.text(), /^export_id,phone,campaign_code,language_code\r\n/);
+  assert.equal((await fetch(url + '/v1/status', {headers: vendorHeaders})).status, 401);
   const memberLookup = await call('/v1/members/lookup', {member_key: 'SYN-M-000123'});
   assert.equal(memberLookup.headers.get('cache-control'), 'no-store');
   const member = await memberLookup.json();
