@@ -27,6 +27,15 @@
       <h2>Unresolved rejected rows</h2>
       <ul id="flags"></ul>
     </section>
+    <section>
+      <h2>Lumenfield SMS export</h2>
+      <form id="sms-export-form" method="post">
+        <label for="sms-token">Lumenfield export token</label>
+        <input id="sms-token" type="password" autocomplete="off" required>
+        <button type="submit">Download CSV</button>
+      </form>
+      <p id="sms-message" role="status"></p>
+    </section>
   </main>
   <script>
     const byId = id => document.getElementById(id);
@@ -75,6 +84,36 @@
         byId('message').textContent = '';
       } catch {
         byId('message').textContent = 'Status unavailable.';
+      }
+    });
+
+    byId('sms-export-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const tokenInput = byId('sms-token');
+      const token = tokenInput.value;
+      const message = byId('sms-message');
+      tokenInput.value = '';
+      message.textContent = 'Preparing download…';
+      try {
+        const response = await fetch('/v1/exports/lumenfield/sms', {
+          headers: {Authorization: 'Bearer ' + token},
+          cache: 'no-store'
+        });
+        if (!response.ok) {
+          message.textContent = response.status === 401 ? 'Token was rejected.' : 'Export unavailable.';
+          return;
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'lumenfield-sms.csv';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        message.textContent = 'Download started.';
+      } catch {
+        message.textContent = 'Export unavailable.';
       }
     });
 
