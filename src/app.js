@@ -5,9 +5,15 @@ import express from 'express';
 
 import {DEFAULT_TENANT, InputIssue} from './contracts.js';
 import {memoryDatabase, mysqlDatabase, postgresDatabase} from './database.js';
+import {lumenfieldSmsCsv, parseLumenfieldCampaigns} from './lumenfield.js';
 import {Gravity, NotFound} from './service.js';
 
 const index = fileURLToPath(new URL('../public/index.html', import.meta.url));
+
+function bearerToken(request) {
+  const header = /^Bearer ([^\s]+)$/i.exec(request.get('authorization') ?? '');
+  return Buffer.from(header?.[1] ?? '');
+}
 
 function tenantMiddleware(database, enrollmentSource, apiToken, tenantTokens) {
   if (!tenantTokens || typeof tenantTokens !== 'object' || Array.isArray(tenantTokens)) {
@@ -28,8 +34,7 @@ function tenantMiddleware(database, enrollmentSource, apiToken, tenantTokens) {
   });
   const localService = tenants.length === 0 ? new Gravity(database, enrollmentSource) : null;
   return (request, response, next) => {
-    const header = /^Bearer ([^\s]+)$/i.exec(request.get('authorization') ?? '');
-    const provided = Buffer.from(header?.[1] ?? '');
+    const provided = bearerToken(request);
     const tenant = tenants.find(({token}) => provided.length === token.length && timingSafeEqual(provided, token));
     const service = tenant?.service ?? localService;
     if (service) {
@@ -40,7 +45,9 @@ function tenantMiddleware(database, enrollmentSource, apiToken, tenantTokens) {
   };
 }
 
-export function createApp(database, {apiToken, enrollmentSource, tenantTokens = {}} = {}) {
+export function createApp(database, {
+  apiToken, enrollmentSource, tenantTokens = {}, lumenfieldToken, lumenfieldCampaigns, lumenfieldMeasureYear = 2026
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
   const api = express.Router();
@@ -67,6 +74,22 @@ export function createApp(database, {apiToken, enrollmentSource, tenantTokens = 
   api.post('/members/search', async (request, response) => response.json(await response.locals.gravity.searchMembers(request.body)));
   api.post('/queue', async (request, response) => response.json(await response.locals.gravity.worklist(request.body)));
   api.get('/status', async (_request, response) => response.json(await response.locals.gravity.importStatus()));
+
+  const exportToken = typeof lumenfieldToken === 'string' && /^\S+$/.test(lumenfieldToken)
+    && lumenfieldToken !== apiToken && !Object.values(tenantTokens).includes(lumenfieldToken)
+    ? Buffer.from(lumenfieldToken) : null;
+  const campaigns = parseLumenfieldCampaigns(lumenfieldCampaigns);
+
+  app.get('/v1/exports/lumenfield/sms', async (request, response) => {
+    response.set('Cache-Control', 'private, no-store');
+    if (!exportToken || !campaigns) return response.status(503).json({detail: 'Lumenfield export is unavailable'});
+    const provided = bearerToken(request);
+    if (provided.length !== exportToken.length || !timingSafeEqual(provided, exportToken)) {
+      return response.set('WWW-Authenticate', 'Bearer').status(401).json({detail: 'Valid Lumenfield token required'});
+    }
+    const csv = await lumenfieldSmsCsv(database, lumenfieldMeasureYear, campaigns);
+    return response.attachment(`lumenfield-sms-${lumenfieldMeasureYear}.csv`).send(csv);
+  });
   app.use('/v1', api);
 
   app.get('/healthz', (_request, response) => response.set('Cache-Control', 'no-store').json({status: 'ok'}));
@@ -99,7 +122,9 @@ async function start() {
   const demo = process.argv.includes('--demo');
   const {
     DATABASE_URL: postgresUrl, MYSQL_URL: mysqlUrl, MYSQL_TLS: tls, MYSQL_CA_PEM: ca,
-    API_TOKEN: apiToken, TENANT_API_TOKENS: tenantTokenConfig, ENROLLMENT_SOURCE: enrollmentSource
+    API_TOKEN: apiToken, TENANT_API_TOKENS: tenantTokenConfig, ENROLLMENT_SOURCE: enrollmentSource,
+    LUMENFIELD_EXPORT_TOKEN: lumenfieldToken, LUMENFIELD_CAMPAIGNS: lumenfieldCampaigns,
+    LUMENFIELD_MEASURE_YEAR: lumenfieldMeasureYear = '2026'
   } = process.env;
   const tenantTokens = tenantTokenConfig ? JSON.parse(tenantTokenConfig) : {};
   if (!tenantTokens || typeof tenantTokens !== 'object' || Array.isArray(tenantTokens)) {
@@ -117,7 +142,10 @@ async function start() {
   else database = await mysqlDatabase(mysqlUrl, {tls: tls !== '0', ca});
   try {
     const host = demo ? '127.0.0.1' : '0.0.0.0';
-    const server = createApp(database, {apiToken, enrollmentSource, tenantTokens}).listen(port, host);
+    const server = createApp(database, {
+      apiToken, enrollmentSource, tenantTokens, lumenfieldToken, lumenfieldCampaigns,
+      lumenfieldMeasureYear: Number(lumenfieldMeasureYear)
+    }).listen(port, host);
     await once(server, 'listening');
     console.info('Gravity listening on ' + host + ':' + port);
     const close = () => server.close(() => database.close().catch(() => { process.exitCode = 1; }));
