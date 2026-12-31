@@ -80,13 +80,38 @@ The Render Blueprint starts Node and checks `/readyz`. PostgreSQL creates the `g
 | Claims lack claim IDs and include four informational rows | Derive a key from member, code, and service date. Only a recognized measure marked `closes_gap` counts as closure evidence | Replays stay safe and informational claims preserve gap status |
 | Four gap-closing claims arrive separately from the snapshot | Apply the matching service-year evidence before generating each worklist | Four gaps close and one member leaves the queue |
 
-Rejected input rows are quarantined with a reason and can be replayed after correction. Application logs and URLs omit member identifiers. Worklist UI, live polling, SMS export, metrics, and a full merge audit trail are outside this submission.
+Rejected input rows are quarantined with a reason and can be replayed after correction. Application logs and URLs omit member identifiers. Worklist UI, live polling, metrics, and a full merge audit trail are outside this submission.
 
 ## Scaling note
 
 For 5 million records per tenant, enqueue each 100-record page with tenant, feed, and delivery identity. Use bounded per-tenant queues and cap requests at the upstream rate of 10 per second. Slow publishers when queue depth or database latency rises. Retry transient failures with exponential backoff and respect upstream `Retry-After`. Acknowledge a page after its transaction commits. A repeated page returns its receipt and rows repeated in a different delivery are skipped by their version keys.
 
 PostgreSQL gives transactional merge, replay, and quarantine updates, plus indexed tenant, source alias, and care-manager reads. A per-tenant writer lock keeps page and row decisions consistent and limits parallel write throughput for a single tenant. At higher volume, test a partitioned worker strategy that preserves identity and claim order. Measure lookup p95 under concurrent imports against the 200 ms target before claiming it.
+
+## Lumenfield SMS export
+
+`GET /v1/exports/lumenfield/sms` returns a fresh Blue Mesa CSV with `export_id,phone,campaign_code,language_code`. The vendor schedules the daily pull. The dedicated `LUMENFIELD_EXPORT_TOKEN` grants access only to this export.
+
+The campaign uses `LUMENFIELD_MEASURE_YEAR` (2026 by default). Each eligible golden member contributes one row with a North American E.164 phone and an `en` or `es` language code. Eligibility requires an open gap after claim reconciliation and an explicit clear `contact_prefs.do_not_contact` flag. Deceased members are excluded. Malformed destinations go to a tenant-scoped quarantine with a reason code. The fixed gap priority is EED, BCS-E, then CBP.
+
+The server stores each pseudonymous export ID against the member’s source aliases. If golden records consolidate, the earliest issued ID among their retained aliases survives. Each pull checks current consent, enrollment, and gaps. Replaying a downloaded file after new member updates is a vendor-side risk.
+
+Set `LUMENFIELD_CAMPAIGNS` privately in the Render service Environment as a JSON object mapping the three measures to distinct codes of the form `RMD-` followed by one uppercase letter. Use the agreed production mapping there. A synced Render Blueprint generates the vendor token. For a manually configured service, add a distinct `LUMENFIELD_EXPORT_TOKEN` in its Environment. The status page has a **Download CSV** form for that token.
+
+Start a local demo with these sample campaign codes and import the three fixture pages using the run steps above.
+
+```sh
+API_TOKEN=local-review-token LUMENFIELD_EXPORT_TOKEN=local-lumenfield-token \
+  LUMENFIELD_CAMPAIGNS='{"EED":"RMD-X","BCS-E":"RMD-Y","CBP":"RMD-Z"}' npm start -- --demo
+```
+
+Use the token from your service environment for a hosted pull. For the local demo, use `local-lumenfield-token`.
+
+```sh
+curl -fsS "$GRAVITY_URL/v1/exports/lumenfield/sms" \
+  -H "Authorization: Bearer $LUMENFIELD_EXPORT_TOKEN" \
+  --output lumenfield-sms.csv
+```
 
 ## AI-usage note
 I used an AI-driven development lifecycle (AI-DLC). I created the initial schema and asked Codex to review it. I then supplied a short PRD based on the stakeholder kickoff, and Codex implemented the Express service, regression tests, and deployment documentation in small PRs. Comparing the first API draft with the full Stage 2 brief exposed a missing care-manager filter. I supplied the full brief, and Codex revised search and worklists around care-manager assignments. I chose the stack, provided the assessment exports, and merged the review PRs.
