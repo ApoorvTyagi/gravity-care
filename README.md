@@ -1,6 +1,6 @@
 # Gravity Care
 
-Tenant-scoped Express and PostgreSQL backend for replay-safe Blue Mesa member and claim ingestion. It exposes golden records, care-manager search, and ranked call worklists.
+Tenant-scoped Express and PostgreSQL backend for replay-safe member and claim ingestion. It exposes golden records, care-manager search, and ranked call worklists.
 
 ## Run with Docker Compose
 
