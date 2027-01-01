@@ -74,7 +74,7 @@ For 5 million records per tenant, enqueue each 100-record page with tenant, feed
 
 PostgreSQL gives transactional merge, replay, and quarantine updates, plus indexed tenant, source alias, and care-manager reads. A per-tenant writer lock keeps page and row decisions consistent and limits parallel write throughput for a single tenant. At higher volume, test a partitioned worker strategy that preserves identity and claim order. Measure lookup p95 under concurrent imports against the 200 ms target before claiming it.
 
-## Lumenfield SMS export
+## Extended : Lumenfield SMS export
 
 `GET /v1/exports/lumenfield/sms` returns a fresh Blue Mesa CSV with `export_id,phone,campaign_code,language_code`. The vendor schedules the daily pull. The dedicated `LUMENFIELD_EXPORT_TOKEN` grants access only to this export.
 
@@ -86,3 +86,33 @@ Set `LUMENFIELD_CAMPAIGNS` privately in the Render service Environment as a JSON
 
 ## AI-usage note
 I used an AI-driven development lifecycle (AI-DLC). I created the initial schema and asked Codex to review it. I then supplied a short PRD based on the stakeholder kickoff, and Codex implemented the Express service, regression tests, and deployment documentation in small PRs. Comparing the first API draft with the full Stage 2 brief exposed a missing care-manager filter. I supplied the full brief, and Codex revised search and worklists around care-manager assignments. I chose the stack, provided the assessment exports, and merged the review PRs.
+
+## Sample screenshots
+
+0. Status Page
+<img width="789" height="780" alt="image" src="https://github.com/user-attachments/assets/1c53f612-f903-4919-8d20-28814baa641c" />
+
+---
+
+1. Import status
+<img width="1261" height="617" alt="image" src="https://github.com/user-attachments/assets/a404977e-41dd-4f83-a3c4-dda4043b3872" />
+
+---
+
+2. Member search
+<img width="1264" height="820" alt="image" src="https://github.com/user-attachments/assets/7dbe95eb-f973-4679-a525-363b496fc1b5" />
+
+---
+
+3. Worklist before claims
+<img width="1262" height="804" alt="image" src="https://github.com/user-attachments/assets/8dd23dd1-00e9-4ae4-bfd0-92d7b8269e3d" />
+
+---
+
+4. Golden member lookup
+<img width="1219" height="837" alt="image" src="https://github.com/user-attachments/assets/018e205c-e712-4f42-9a83-19073db1a0a7" />
+
+---
+
+5. Worklist after claim
+<img width="1220" height="822" alt="image" src="https://github.com/user-attachments/assets/b931deba-7eb2-4943-92d8-15593275b74d" />
