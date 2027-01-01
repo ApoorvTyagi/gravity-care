@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: gravity
+      POSTGRES_USER: gravity
+      POSTGRES_PASSWORD: gravity-demo-password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gravity", "-d", "gravity"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GRAVITY_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: "postgresql://gravity:gravity-demo-password@db:5432/gravity"
+      API_TOKEN: "${API_TOKEN:-local-review-token}"
+      LUMENFIELD_EXPORT_TOKEN: "${LUMENFIELD_EXPORT_TOKEN:-local-lumenfield-token}"
+      LUMENFIELD_CAMPAIGNS: '{"EED":"RMD-X","BCS-E":"RMD-Y","CBP":"RMD-Z"}'
+      LUMENFIELD_MEASURE_YEAR: "${LUMENFIELD_MEASURE_YEAR:-2026}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/readyz').then(response => { if (!response.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+volumes:
+  postgres_data:
