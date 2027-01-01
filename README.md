@@ -62,7 +62,22 @@ Export `DATABASE_URL` and `API_TOKEN` before starting the container. Use a Postg
     docker build -t gravity-care .
     docker run --rm -p 8000:8000 -e DATABASE_URL -e API_TOKEN gravity-care
 
-The Render Blueprint starts Node and checks `/readyz`. PostgreSQL creates the `gravity_stage2` schema at startup. Re-import the supplied exports into that schema on the reviewed deployment. The previous demo data remains in its original schema. To run the PostgreSQL integration test, supply an empty disposable database via `POSTGRES_TEST_URL` and run `npm run test:postgres`.
+The Render Blueprint starts Node and checks `/readyz`. PostgreSQL creates the `gravity_stage2` schema at startup. Re-import the supplied exports into that schema on the reviewed deployment. The previous demo data remains in 
+
+## Docker Compose
+
+With Docker running, start the app and PostgreSQL from the repository root.
+
+```sh
+docker compose up --build -d --wait
+curl -fsS http://localhost:8000/readyz
+```
+
+Open [the status page](http://localhost:8000/) and use `local-review-token` to load import status. The database starts empty. Import the three files using the [API import commands above](#run-and-verify), with `GRAVITY_URL=http://localhost:8000`. After importing, use `local-lumenfield-token` in **Download CSV** to try the SMS export with the sample campaign mapping.
+
+Run `docker compose logs app db` to troubleshoot startup. Run `docker compose down` to stop the stack and keep its data. Use `docker compose down -v` to delete the PostgreSQL volume and reset the demo.
+
+its original schema. To run the PostgreSQL integration test, supply an empty disposable database via `POSTGRES_TEST_URL` and run `npm run test:postgres`.
 
 ## Assumptions
 
